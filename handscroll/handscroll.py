@@ -1,6 +1,6 @@
-"""Hand Scroll: ngón trỏ chỉ lên/xuống trước camera để cuộn cửa sổ đang focus (MODE="pinch": kẹp rồi kéo).
+"""Hand Scroll: scroll and trigger shortcuts with hand gestures in front of the Mac camera.
 
-Cài đặt + preview: cửa sổ app hoặc http://127.0.0.1:8801 (lưu ở config.json)  ·  --selftest  ·  --dry-run (không gửi lệnh cuộn)
+Settings + preview: the app window or http://127.0.0.1:8801 (saved to config.json)  ·  --selftest  ·  --dry-run (sends nothing)
 """
 import importlib.util
 import json
@@ -57,11 +57,22 @@ CONFIG = os.path.join(HERE, "config.json")
 # chỉnh được trong UI: tên -> danh sách lựa chọn, (nhỏ nhất, lớn nhất), hoặc bool
 SETTINGS = {"target": ["cursor", "focused"], "hand": ["right", "left", "both"], "engine": ["vision", "mediapipe"], "mode": ["point", "pinch"], "point_speed": (200, 4000),
             "gain": (500, 8000), "pinch_on": (0.05, 0.8), "pinch_off": (0.2, 1.5), "friction": (0.8, 0.99),
-            "scroll_on": bool, "snap_on": bool, "peace_mic": bool, "full_power": bool}
+            "scroll_on": bool, "snap_on": bool, "full_power": bool}
+# cử chỉ: (trỏ, giữa, áp út, út) cái nào duỗi
+SHAPES = {"peace": (1, 1, 0, 0), "three": (1, 1, 1, 0), "rock": (1, 0, 0, 1), "palm": (1, 1, 1, 1), "thumbs_up": (0, 0, 0, 0)}
+# phím gửi đi cho từng hành động: (mã phím, phím bổ trợ)
+ARROW = Quartz.kCGEventFlagMaskControl | Quartz.kCGEventFlagMaskSecondaryFn | Quartz.kCGEventFlagMaskNumericPad
+CMD = Quartz.kCGEventFlagMaskCommand
+KEYS = {"enter": (36, 0), "escape": (53, 0), "space": (49, 0), "copy": (8, CMD), "paste": (9, CMD), "undo": (6, CMD),
+        "mission_control": (126, ARROW), "desktop_left": (123, ARROW), "desktop_right": (124, ARROW)}
+SLOTS = [(side, shape_name) for side in ("left", "right") for shape_name in SHAPES]
+for side, shape_name in SLOTS:  # cài đặt left_peace … right_thumbs_up
+    SETTINGS[f"{side}_{shape_name}"] = ["none", "mic", *KEYS]
+    globals()[f"{side}_{shape_name}".upper()] = "none"
+RIGHT_PEACE = "mic"
 THUMB_OUT = 0.45     # ngón cái phải đưa ngang xa gốc ngón trỏ ít nhất ngần này lần chiều dài ngón trỏ
-PEACE_MIC = True     # giơ 2 ngón (ký hiệu số 2) một lần = bật mic, giơ lần nữa = tắt
 # Bản cũ, đã bỏ: kẹp cái + trỏ để bật/tắt (gần như không ăn), rồi chụm-mở 5 ngón (TAP_ON = 0.35)
-PEACE_ON, PEACE_OFF = 0.3, 0.5  # giây: giơ ngần này mới tính; phải hạ ngần này mới tính lần kế
+HOLD_ON, HOLD_OFF = 0.3, 0.5  # giây: giơ ngần này mới tính; phải hạ ngần này mới tính lần kế
 HAND = "right"       # tay được điều khiển: "right", "left" hoặc "both" (tay nào cũng được)
 TARGET = "cursor"    # "cursor": cuộn chỗ con trỏ đang đứng; "focused": giữa cửa sổ đang focus (con trỏ bị kéo theo)
 MIN_Y = 0.2          # bỏ qua tay ở 20% đáy khung: thường là tay đang đặt trên bàn phím
@@ -129,11 +140,14 @@ SCROLL_ON = SNAP_ON = True
 def load_config():
     try:
         with open(CONFIG) as f:
-            apply(json.load(f))
+            saved = json.load(f)
+        apply(saved)
+        if saved.get("peace_mic") is False:  # khoá của bản cũ
+            apply({"right_peace": "none"})
     except FileNotFoundError:
         pass
     except ValueError as e:
-        print("config.json hỏng, dùng mặc định:", e)
+        print("config.json is broken, using defaults:", e)
 
 
 def save_config():
@@ -163,15 +177,49 @@ def pointing(mcp, pip, tip, others, wrist, thumb):
     return 1 if up > 0.8 else -1 if up < -0.8 else 0  # lệch quá ~35° so với phương dọc thì thôi
 
 
-def peace(fingers, wrist):
-    """Ký hiệu số 2. fingers: (tip, pip) hoặc None cho trỏ, giữa, áp út, út. Toạ độ pixel, y hướng lên."""
-    index, middle, *rest = fingers
-    if wrist is None or not index or not middle:
-        return False
-    if any(tip[1] <= pip[1] or math.dist(wrist, tip) <= 1.25 * math.dist(wrist, pip) for tip, pip in (index, middle)):
-        return False
-    known = [f for f in rest if f]
-    return bool(known) and all(math.dist(wrist, tip) <= 1.05 * math.dist(wrist, pip) for tip, pip in known)
+def shape(points):
+    """Tên cử chỉ của một bàn tay (toạ độ pixel, y hướng lên), hoặc None."""
+    wrist, base, index_base = (points.get(n) for n in ("Wrist", "MiddleMCP", "IndexMCP"))
+    if wrist is None:
+        return None
+    states = []
+    for finger in FINGERS[1:]:
+        tip, pip = points.get(finger + "Tip"), points.get(finger + "PIP")
+        if not tip or not pip:
+            states.append(None)
+            continue
+        ratio = math.dist(wrist, tip) / (math.dist(wrist, pip) or 1)
+        states.append("up" if tip[1] > pip[1] and ratio > 1.25 else "down" if ratio <= 1.05 else "?")
+    for name, wanted in SHAPES.items():
+        if any(state != "up" for state, up in zip(states, wanted) if up):
+            continue
+        folded = [state for state, up in zip(states, wanted) if not up]
+        if folded.count(None) > 1 or any(state not in ("down", None) for state in folded):
+            continue
+        if name in ("palm", "thumbs_up"):  # hai cử chỉ này xét thêm ngón cái
+            tip, joint = points.get("ThumbTip"), points.get("ThumbIP")
+            if not (tip and base and index_base):
+                return None
+            size = math.dist(wrist, base)
+            if name == "palm" and math.dist(tip, index_base) <= 0.6 * size:
+                return None
+            if name == "thumbs_up" and not (joint and tip[1] > joint[1] and tip[1] - index_base[1] > 0.6 * size):
+                return None
+        return name
+    return None
+
+
+def press(action):
+    print("gesture →", action, flush=True)
+    if action == "mic":  # snapmic lo phần đưa Claude lên và bấm Cmd+D
+        return Snap.mic()
+    if DRY_RUN:
+        return
+    code, flags = KEYS[action]
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
 class Hold:
@@ -184,12 +232,12 @@ class Hold:
         if present:
             self.seen = now
             self.since = now if self.since is None else self.since
-            if not self.active and now - self.since >= PEACE_ON:
+            if not self.active and now - self.since >= HOLD_ON:
                 self.active = True
                 return "on"
         else:
             self.since = None
-            if self.active and now - self.seen >= PEACE_OFF:
+            if self.active and now - self.seen >= HOLD_OFF:
                 self.active = False
                 return "off"
         return None
@@ -247,12 +295,24 @@ def selftest():
     assert pointing(*up, fold[:2] + [((0, 190), (0, 130))], w, out) == 0, "ngón út còn duỗi"
     assert pointing(*up, fold[:2] + [None], w, out) == 1, "che mất 1 ngón vẫn được"
     assert pointing(*up, fold[:1] + [None, None], w, out) == 0, "không thấy đủ ngón thì thôi"
-    w, open_, shut = (0, 0), ((0, 200), (0, 120)), ((0, 90), (0, 100))
-    assert peace([open_, open_, shut, shut], w), "số 2"
-    assert peace([open_, open_, shut, None], w), "che mất 1 ngón gập vẫn được"
-    assert not peace([open_, open_, open_, shut], w), "3 ngón"
-    assert not peace([open_, shut, shut, shut], w), "1 ngón"
-    assert not peace([open_, open_, None, None], w), "không thấy 2 ngón còn lại thì thôi"
+    def hand(states, thumb=(5, 80)):
+        points = {"Wrist": (0, 0), "IndexMCP": (10, 100), "MiddleMCP": (0, 100), "ThumbTip": thumb, "ThumbIP": (thumb[0], thumb[1] - 20)}
+        for finger, up in zip(FINGERS[1:], states):
+            if up is not None:
+                points[finger + "Tip"], points[finger + "PIP"] = ((0, 200), (0, 120)) if up else ((0, 90), (0, 100))
+        return points
+    assert shape(hand((1, 1, 0, 0))) == "peace"
+    assert shape(hand((1, 1, 0, None))) == "peace", "one hidden folded finger is fine"
+    assert shape(hand((1, 1, None, None))) is None, "two hidden fingers"
+    assert shape(hand((1, 1, 1, 0))) == "three"
+    assert shape(hand((1, 0, 0, 1))) == "rock"
+    assert shape(hand((1, 1, 1, 1), thumb=(90, 90))) == "palm"
+    assert shape(hand((1, 1, 1, 1))) is None, "four fingers, thumb tucked in"
+    assert shape(hand((0, 0, 0, 0), thumb=(10, 190))) == "thumbs_up"
+    assert shape(hand((0, 0, 0, 0))) is None, "fist"
+    assert shape(hand((1, 0, 0, 0))) is None, "one finger"
+    assert len(SLOTS) == 10 and all(current()[f"{a}_{b}"] in ["none", "mic", *KEYS] for a, b in SLOTS)
+    assert clean({"left_palm": "escape", "right_rock": "rm -rf"}) == {"left_palm": "escape"}
     h = Hold()
     seen = [(True, 0), (True, 0.2), (True, 0.4), (True, 0.5), (False, 0.8), (True, 1.0), (False, 1.3), (False, 1.6)]
     assert [h.update(v, t) for v, t in seen] == [None, None, "on", None, None, None, None, "off"], "giữ 2 ngón"
@@ -380,7 +440,7 @@ class MediaPipe:
             base_options=BaseOptions(model_asset_path=MODEL), running_mode=vision.RunningMode.VIDEO, num_hands=2))
 
     def detect(self, buffer, now):
-        """Trả (điểm chuẩn hoá, y hướng lên như Vision; độ chụm 3D hoặc None; tay nào)."""
+        """Mỗi bàn tay: (điểm chuẩn hoá, y hướng lên như Vision; độ chụm 3D; tay nào)."""
         width, height = Quartz.CVPixelBufferGetWidth(buffer), Quartz.CVPixelBufferGetHeight(buffer)
         Quartz.CVPixelBufferLockBaseAddress(buffer, 1)
         try:
@@ -392,15 +452,15 @@ class MediaPipe:
             Quartz.CVPixelBufferUnlockBaseAddress(buffer, 1)
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
         result = self.landmarker.detect_for_video(image, int(now * 1000))
-        sides = [h[0].category_name.lower() for h in result.handedness]
-        i = pick(sides)
-        if i is None:
-            return {}, None, None
+        return [self.hand(result, i) for i in range(len(result.handedness))]
+
+    def hand(self, result, i):
         flat, world = result.hand_landmarks[i], result.hand_world_landmarks[i]
         xyz = [(world[i].x, world[i].y, world[i].z) for i in (4, 8, 0, 9)]
         size = math.dist(xyz[2], xyz[3])
         ratio = math.dist(xyz[0], xyz[1]) / size if size else None
-        return {name: (flat[n].x, 1 - flat[n].y) for name, n in JOINTS.items()}, ratio, sides[i]
+        side = result.handedness[i][0].category_name.lower()
+        return {name: (flat[n].x, 1 - flat[n].y) for name, n in JOINTS.items()}, ratio, side
 
 
 class State:
@@ -410,13 +470,14 @@ class State:
     viewers = 0
     new_frame = threading.Condition()
     last_scroll = time.monotonic()
-    taps = 0
+    last_action = {"count": 0}
 
 
 class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSampleBufferDelegate")]):
     def init(self):
         self = objc.super(Camera, self).init()
-        self.grab, self.point, self.hold, self.last, self.seen = Grab(), Point(), Hold(), 0.0, 0.0
+        self.grab, self.point, self.last, self.seen = Grab(), Point(), 0.0, 0.0
+        self.holds = {slot: Hold() for slot in SLOTS}
         self.request = Vision.VNDetectHumanHandPoseRequest.alloc().init()
         self.request.setMaximumHandCount_(2)
         self.vision = Vision.VNSequenceRequestHandler.alloc().init()
@@ -436,7 +497,7 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
         device = AV.AVCaptureDevice.defaultDeviceWithMediaType_(AV.AVMediaTypeVideo)
         source, error = AV.AVCaptureDeviceInput.deviceInputWithDevice_error_(device, None)
         if source is None:
-            raise RuntimeError(f"Không mở được camera: {error}")
+            raise RuntimeError(f"Cannot open the camera: {error}")
         self.session = AV.AVCaptureSession.alloc().init()
         self.session.addInput_(source)
         out = AV.AVCaptureVideoDataOutput.alloc().init()
@@ -450,34 +511,32 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
             try:
                 device.setActiveVideoMinFrameDuration_(CoreMedia.CMTimeMake(1, FPS_HAND))
             except objc.error as e:
-                print("Camera không nhận 15 khung/giây:", e)
+                print("Camera rejected the frame rate:", e)
             device.unlockForConfiguration()
 
     def setRunning_(self, on):
         if self.session is None or bool(self.session.isRunning()) == on:
             return
         self.session.startRunning() if on else self.session.stopRunning()
-        self.hold = Hold()
-        State.info = dict(State.info, camera=on, hand=False, grab=False, tips=[], joints={}, ratio=None, dir=0, side=None)
+        self.holds = {slot: Hold() for slot in SLOTS}
+        State.info = dict(State.info, camera=on, hand=False, grab=False, tips=[], hands=[], ratio=None, dir=0)
         AppHelper.callAfter(Scroller.stop)
-        print("[camera bật]" if on else "[máy rảnh: tắt camera]", flush=True)
+        print("[camera on]" if on else "[idle: camera off]", flush=True)
 
     @objc.python_method
-    def vision_points(self, buffer):
+    def vision_hands(self, buffer):
         self.vision.performRequests_onCVPixelBuffer_error_([self.request], buffer, None)
-        results = self.request.results() or []
-        sides = [{-1: "left", 1: "right"}.get(r.chirality()) for r in results]
-        i = pick(sides)
-        if i is None:
-            return {}, None
-        points, _ = results[i].recognizedPointsForJointsGroupName_error_(
-            Vision.VNHumanHandPoseObservationJointsGroupNameAll, None)
-        found = {}
-        for name in JOINTS:
-            p = points.get(getattr(Vision, "VNHumanHandPoseObservationJointName" + name)) if points else None
-            if p and p.confidence() > 0.3:
-                found[name] = (p.location().x, p.location().y)
-        return found, sides[i]
+        hands = []
+        for result in self.request.results() or []:
+            points, _ = result.recognizedPointsForJointsGroupName_error_(
+                Vision.VNHumanHandPoseObservationJointsGroupNameAll, None)
+            found = {}
+            for name in JOINTS:
+                p = points.get(getattr(Vision, "VNHumanHandPoseObservationJointName" + name)) if points else None
+                if p and p.confidence() > 0.3:
+                    found[name] = (p.location().x, p.location().y)
+            hands.append((found, None, {-1: "left", 1: "right"}.get(result.chirality())))
+        return hands
 
     @objc.python_method
     def detect(self, buffer, now):
@@ -486,10 +545,9 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
                 self.mediapipe = self.mediapipe or MediaPipe()
                 return self.mediapipe.detect(buffer, now)
             except Exception as e:  # thiếu thư viện/model: báo rồi quay về Vision, đừng làm chết camera
-                print("MediaPipe lỗi, dùng Vision:", e, flush=True)
+                print("MediaPipe failed, using Vision:", e, flush=True)
                 apply({"engine": "vision"})
-        found, side = self.vision_points(buffer)
-        return found, None, side
+        return self.vision_hands(buffer)
 
     def captureOutput_didOutputSampleBuffer_fromConnection_(self, output, sample, connection):
         with objc.autorelease_pool():
@@ -502,9 +560,11 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
             if self.mode != MODE:  # đổi cử chỉ giữa chừng: bỏ trạng thái cũ
                 self.mode, self.grab, self.point = MODE, Grab(), Point()
                 AppHelper.callAfter(Scroller.stop)
-            found, ratio3d, side = self.detect(buffer, now)
+            hands = self.detect(buffer, now)
+            chosen = pick([side for _, _, side in hands])  # tay dùng để cuộn
+            found, ratio3d, _ = hands[chosen] if chosen is not None else ({}, None, None)
             point = found.get
-            ratio, tips, y, direction, seen_hand = None, [], 0, 0, False
+            ratio, tips, y, direction = None, [], 0, 0
             width, height = Quartz.CVPixelBufferGetWidth(buffer), Quartz.CVPixelBufferGetHeight(buffer)
             if found:
                 def dist(a, b):
@@ -512,7 +572,6 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
 
                 wrist, knuckle = point("Wrist"), point("MiddleMCP")
                 mcp, pip, tip = point("IndexMCP"), point("IndexPIP"), point("IndexTip")
-                seen_hand = bool(wrist or mcp)
                 if MODE == "point" and mcp and pip and tip:
                     px = lambda q: (q[0] * width, q[1] * height)
                     others = [(px(t), px(m)) if t and m else None for t, m in (
@@ -534,22 +593,27 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
                 # if tip and mid and tip[1] > wrist[1] and dist(wrist, tip) > EXTENDED * dist(wrist, mid):
                 # fingers += 1
                 # tips.append(tip)
+            seen_hand = any(points for points, _, _ in hands)
             if seen_hand:
                 self.seen = now
-            two = False
-            if PEACE_MIC and found:
-                wrist = point("Wrist")
-                fingers = [((t[0] * width, t[1] * height), (m[0] * width, m[1] * height)) if t and m else None
-                           for t, m in ((point(f + "Tip"), point(f + "PIP")) for f in FINGERS[1:])]
-                two = peace(fingers, wrist and (wrist[0] * width, wrist[1] * height))
-                # chốt chống nhầm chỉ chặn lúc bật
-                two = two and (self.hold.active or usable(point("MiddleMCP", (0, 0))[1], typing_idle(), False))
-            event = self.hold.update(two, now)
-            if event == "on":  # hạ tay ("off") chỉ để sẵn sàng cho lần giơ sau
-                AppHelper.callAfter(Snap.mic)
-                State.taps += 1
-            if self.hold.active:
-                State.last_scroll = now
+            made, shown = {}, []  # tay -> (cử chỉ, độ cao bàn tay)
+            for points, _, side in hands:
+                pixels_of = {name: (p[0] * width, p[1] * height) for name, p in points.items()}
+                gesture = shape(pixels_of)
+                shown.append({"side": side, "joints": points, "gesture": gesture})
+                if side and gesture:
+                    made.setdefault(side, (gesture, points.get("MiddleMCP", (0, 0))[1]))
+            for (side, name), hold in self.holds.items():
+                action = globals()[f"{side}_{name}".upper()]
+                gesture, height_of_hand = made.get(side, (None, 0))
+                present = gesture == name and action != "none"
+                # chốt chống nhầm chỉ chặn lúc bắt đầu giơ
+                present = present and (hold.active or usable(height_of_hand, typing_idle(), False))
+                if hold.update(present, now) == "on":  # "off" chỉ để sẵn sàng cho lần giơ sau
+                    AppHelper.callAfter(press, action)
+                    State.last_action = {"side": side, "gesture": name, "action": action, "count": State.last_action["count"] + 1}
+                if hold.active:
+                    State.last_scroll = now
             if MODE == "point":
                 if direction and not usable(y, typing_idle(), self.point.active):
                     direction = 0
@@ -570,7 +634,7 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
                 AppHelper.callAfter(Scroller.add, pixels)
             State.info = {"camera": True, "hand": seen_hand, "grab": self.grab.on or bool(self.point.active),
                           "tips": tips, "dir": self.point.active,
-                          "joints": found, "side": side, "taps": State.taps, "full": FULL_POWER,
+                          "hands": shown, "last": State.last_action, "full": FULL_POWER,
                           "ratio": ratio and round(ratio, 2), "scrolled": State.info["scrolled"] + pixels}
             if State.viewers:  # chỉ nén JPEG khi có người xem
                 image = Quartz.CIImage.imageWithCVPixelBuffer_(buffer)
@@ -580,7 +644,7 @@ class Camera(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSa
                     State.new_frame.notify_all()
 
 
-PAGE = """<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hand Scroll</title>
+PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hand Scroll</title>
 <link rel="icon" href="/icon.png">
 <style>
 :root{--bg:#161514;--card:#211f1d;--line:#34312d;--ink:#f4efe6;--dim:#a8a197;--accent:#e8733d;color-scheme:dark}
@@ -591,6 +655,8 @@ header{display:flex;align-items:center;gap:12px} header img{width:44px;height:44
 .view{position:relative;aspect-ratio:4/3;background:#000;border-radius:14px;overflow:hidden;transform:scaleX(-1)}
 .view img,.view canvas{position:absolute;inset:0;width:100%;height:100%}
 #d{margin:-6px 2px 0;color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums;min-height:1.45em}
+.map{display:grid;grid-template-columns:150px 1fr 1fr;gap:8px 12px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+.map.head{border:0;color:var(--dim);font-size:12px;padding:0} .map select{grid-column:auto;min-width:0}
 .guide{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0;padding:0;list-style:none}
 .guide li{background:var(--card);border-radius:12px;padding:10px 12px;color:var(--dim);font-size:12px}
 .guide b{display:block;color:var(--ink);font-size:13px}
@@ -609,34 +675,42 @@ input[type=checkbox]:checked{background:var(--accent)} input[type=checkbox]:chec
 </style>
 <main>
 <header><img src="/icon.png" alt=""><h1>Hand Scroll</h1><span id="s" role="status">…</span></header>
-<div class="view"><img src="/stream" alt="Hình camera"><canvas width="640" height="480"></canvas></div>
+<div class="view"><img src="/stream" alt="Camera preview"><canvas width="640" height="480"></canvas></div>
 <p id="d"></p>
 <ul class="guide">
-<li data-mode="point"><b>Chữ L</b>Ngón cái ngang, trỏ lên hoặc xuống để cuộn</li>
-<li data-mode="pinch"><b>Kẹp rồi kéo</b>Ngón cái chạm trỏ, kéo để cuộn</li>
-<li><b>Số 2</b>Giơ một lần bật mic, lần nữa tắt</li>
-<li><b>Búng tay</b>Bật hoặc tắt mic; nói "submit" để gửi</li>
+<li data-mode="point"><b>L shape</b>Thumb sideways, index up or down to scroll</li>
+<li data-mode="pinch"><b>Pinch and drag</b>Thumb touches index, drag to scroll</li>
+<li><b>Hold a gesture</b>Runs the action you mapped below, once</li>
+<li><b>Snap fingers</b>Toggles the mic; say "submit" to send</li>
 </ul>
 <form>
-<fieldset><legend>Bật / tắt</legend>
-<label class="check">Cuộn bằng tay (camera)<input type="checkbox" role="switch" name="scroll_on"></label>
-<label class="check">Búng tay bật mic<input type="checkbox" role="switch" name="snap_on"></label>
-<label class="check">Giơ 2 ngón bật / tắt mic<input type="checkbox" role="switch" name="peace_mic"></label>
+<fieldset><legend>Features</legend>
+<label class="check">Camera gestures<input type="checkbox" role="switch" name="scroll_on"></label>
+<label class="check">Snap Mic (finger snap, "submit", mic action)<input type="checkbox" role="switch" name="snap_on"></label>
 </fieldset>
-<fieldset><legend>Cuộn</legend>
-<label>Cử chỉ<select name="mode"><option value="point">Chữ L: trỏ lên / xuống</option><option value="pinch">Kẹp hai ngón rồi kéo</option></select></label>
-<label>Cuộn vào<select name="target"><option value="cursor">Chỗ con trỏ</option><option value="focused">Cửa sổ đang focus (con trỏ nhảy vào giữa)</option></select></label>
-<label data-mode="point">Tốc độ<input type="range" name="point_speed" min="200" max="4000" step="100"><output></output></label>
-<label data-mode="pinch">Quãng khi kéo<input type="range" name="gain" min="500" max="8000" step="100"><output></output></label>
-<label data-mode="pinch">Bắt đầu kẹp dưới<input type="range" name="pinch_on" min="0.05" max="0.8" step="0.05"><output></output></label>
-<label data-mode="pinch">Thả khi trên<input type="range" name="pinch_off" min="0.2" max="1.5" step="0.05"><output></output></label>
-<label data-mode="pinch">Độ trôi<input type="range" name="friction" min="0.8" max="0.99" step="0.01"><output></output></label>
+<fieldset><legend>Gesture actions</legend>
+<div class="map head"><span></span><span>Left hand</span><span>Right hand</span></div>
+<div class="map" data-gesture="peace"><span>✌️ Two fingers</span><select name="left_peace" aria-label="Left hand, ✌️ Two fingers"></select><select name="right_peace" aria-label="Right hand, ✌️ Two fingers"></select></div>
+<div class="map" data-gesture="three"><span>Three fingers</span><select name="left_three" aria-label="Left hand, Three fingers"></select><select name="right_three" aria-label="Right hand, Three fingers"></select></div>
+<div class="map" data-gesture="palm"><span>🖐 Open palm</span><select name="left_palm" aria-label="Left hand, 🖐 Open palm"></select><select name="right_palm" aria-label="Right hand, 🖐 Open palm"></select></div>
+<div class="map" data-gesture="rock"><span>🤘 Index + little</span><select name="left_rock" aria-label="Left hand, 🤘 Index + little"></select><select name="right_rock" aria-label="Right hand, 🤘 Index + little"></select></div>
+<div class="map" data-gesture="thumbs_up"><span>👍 Thumbs up</span><select name="left_thumbs_up" aria-label="Left hand, 👍 Thumbs up"></select><select name="right_thumbs_up" aria-label="Right hand, 👍 Thumbs up"></select></div>
+<small>Fingers point up. Enter and shortcuts go to whichever app is in front.</small>
 </fieldset>
-<fieldset><legend>Nhận diện</legend>
-<label>Tay điều khiển<select name="hand"><option value="right">Tay phải</option><option value="left">Tay trái</option><option value="both">Cả hai tay</option></select></label>
-<label>Bộ nhận diện<select name="engine"><option value="vision">Vision (nhẹ)</option><option value="mediapipe">MediaPipe (tốn CPU hơn)</option></select></label>
-<label class="check">Full power: hình nét, 30 khung/giây<input type="checkbox" role="switch" name="full_power"></label>
-<small id="mp" hidden>Muốn dùng MediaPipe: chạy <code>./run.sh mediapipe</code> rồi mở lại app.</small>
+<fieldset><legend>Scrolling</legend>
+<label>Scrolling hand<select name="hand"><option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Either hand</option></select></label>
+<label>Gesture<select name="mode"><option value="point">L shape: point up / down</option><option value="pinch">Pinch and drag</option></select></label>
+<label>Scroll where<select name="target"><option value="cursor">Under the mouse pointer</option><option value="focused">Focused window (moves the pointer)</option></select></label>
+<label data-mode="point">Speed<input type="range" name="point_speed" min="200" max="4000" step="100"><output></output></label>
+<label data-mode="pinch">Drag distance<input type="range" name="gain" min="500" max="8000" step="100"><output></output></label>
+<label data-mode="pinch">Pinch below<input type="range" name="pinch_on" min="0.05" max="0.8" step="0.05"><output></output></label>
+<label data-mode="pinch">Release above<input type="range" name="pinch_off" min="0.2" max="1.5" step="0.05"><output></output></label>
+<label data-mode="pinch">Glide<input type="range" name="friction" min="0.8" max="0.99" step="0.01"><output></output></label>
+</fieldset>
+<fieldset><legend>Detection</legend>
+<label>Engine<select name="engine"><option value="vision">Apple Vision (light)</option><option value="mediapipe">MediaPipe (more CPU)</option></select></label>
+<label class="check">Full power: sharper video, 30 fps<input type="checkbox" role="switch" name="full_power"></label>
+<small id="mp" hidden>To use MediaPipe, run <code>./run.sh mediapipe</code> and restart the app.</small>
 </fieldset>
 </form>
 </main>
@@ -647,31 +721,39 @@ const COLORS = ['#ff6b6b', '#e8b23d', '#7bd88f', '#5ac8fa', '#c49bff']
 const img = document.querySelector('.view img')
 async function frame() {
   let i
-  try { i = await (await fetch('/state')).json() } catch { s.textContent = 'App đã tắt'; s.className = ''; return setTimeout(frame, 1000) }
+  try { i = await (await fetch('/state')).json() } catch { s.textContent = 'App closed'; s.className = ''; return setTimeout(frame, 1000) }
   const H = img.naturalWidth ? 640 * img.naturalHeight / img.naturalWidth : 480
   if (c.canvas.height !== H) { c.canvas.height = H; img.parentElement.style.aspectRatio = 640 / H }
   c.clearRect(0, 0, 640, H)
-  const at = name => i.joints && i.joints[name] && [i.joints[name][0] * 640, (1 - i.joints[name][1]) * H]
-  Object.entries(FINGERS).forEach(([finger, joints], n) => {
-    const chain = ['Wrist', ...(joints || ['MCP', 'PIP', 'DIP', 'Tip']).map(j => finger + j)].map(at)
-    c.strokeStyle = c.fillStyle = COLORS[n]; c.lineWidth = 3
-    chain.forEach((p, k) => {
-      if (!p) return
-      if (chain[k - 1]) { c.beginPath(); c.moveTo(...chain[k - 1]); c.lineTo(...p); c.stroke() }
-      c.beginPath(); c.arc(...p, 5, 0, 7); c.fill()
+  const hands = i.hands || []
+  for (const hand of hands) {
+    const at = name => hand.joints[name] && [hand.joints[name][0] * 640, (1 - hand.joints[name][1]) * H]
+    Object.entries(FINGERS).forEach(([finger, joints], n) => {
+      const chain = ['Wrist', ...(joints || ['MCP', 'PIP', 'DIP', 'Tip']).map(j => finger + j)].map(at)
+      c.strokeStyle = c.fillStyle = COLORS[n]; c.lineWidth = 3
+      chain.forEach((p, k) => {
+        if (!p) return
+        if (chain[k - 1]) { c.beginPath(); c.moveTo(...chain[k - 1]); c.lineTo(...p); c.stroke() }
+        c.beginPath(); c.arc(...p, 5, 0, 7); c.fill()
+      })
     })
-  })
+  }
   c.strokeStyle = i.grab ? '#e8733d' : '#f4efe6'
   for (const [x, y] of i.tips) { c.beginPath(); c.arc(x * 640, (1 - y) * H, 11, 0, 7); c.stroke() }
-  const label = !i.camera ? 'Camera đang tắt' : i.dir ? (i.dir > 0 ? '▲ Cuộn lên' : '▼ Cuộn xuống') : i.grab ? 'Đang kẹp' : i.hand ? 'Thấy tay' : 'Chưa thấy tay'
+  const label = !i.camera ? 'Camera off' : i.dir ? (i.dir > 0 ? '▲ Scrolling up' : '▼ Scrolling down') : i.grab ? 'Pinching' : i.hand ? 'Hand detected' : 'No hand'
   if (s.textContent !== label) s.textContent = label
   s.className = i.grab ? 'on' : ''
-  d.textContent = [i.side && (i.side === 'left' ? 'Tay trái' : 'Tay phải'), (i.joints ? Object.keys(i.joints).length : 0) + '/21 khớp',
-    i.ratio != null && 'độ chụm ' + i.ratio, i.taps && 'số 2: ' + i.taps + ' lần'].filter(Boolean).join(' · ')
+  const names = {left: 'Left', right: 'Right'}
+  d.textContent = [...hands.map(h => (names[h.side] || 'Hand') + ': ' + (h.gesture ? h.gesture.replace('_', ' ') : Object.keys(h.joints).length + '/21 joints')),
+    i.ratio != null && 'pinch ' + i.ratio, i.last && i.last.count && 'last: ' + i.last.action.replace('_', ' ')].filter(Boolean).join(' · ')
   setTimeout(frame, i.full ? 33 : 100)
 }
 frame()
 const form = document.querySelector('form')
+const ACTIONS = {none: '—', mic: 'Toggle mic', enter: 'Enter', escape: 'Escape', space: 'Space (play / pause)', copy: 'Copy', paste: 'Paste',
+  undo: 'Undo', mission_control: 'Mission Control', desktop_left: 'Desktop left', desktop_right: 'Desktop right'}
+for (const el of form.querySelectorAll('.map select'))
+  el.append(...Object.entries(ACTIONS).map(([value, text]) => new Option(text, value)))
 function show({has_mediapipe, ...cfg}) {
   form.querySelector('[value=mediapipe]').disabled = !has_mediapipe
   mp.hidden = has_mediapipe
@@ -775,7 +857,6 @@ class Snap:
     @classmethod
     def mic(cls):  # snapmic lo phần đưa Claude lên và bấm Cmd+D
         if cls.process and cls.process.poll() is None:
-            print("2 ngón → bật/tắt mic", flush=True)
             cls.process.send_signal(signal.SIGUSR1)
 
     @classmethod
@@ -841,7 +922,7 @@ class Menu(NSObject):
         Snap.stop()
         if self.camera and self.camera.session:
             self.camera.session.stopRunning()
-        print("đã thoát: tắt camera và búng tay", flush=True)
+        print("quit: camera and snap detection stopped", flush=True)
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):  # bấm icon trên Dock
         self.openWindow_(None)
@@ -858,7 +939,7 @@ def main():
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError:
-        print(f"Đã có bản đang chạy (cổng {PORT} bận).")
+        print(f"Already running (port {PORT} is busy).")
         return webbrowser.open(URL)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -875,8 +956,8 @@ def main():
     small.setSize_((20, 20))
     item.button().setImage_(small)
     menu = NSMenu.alloc().init()
-    for title, action, key in (("Mở Hand Scroll…", "openWindow:", None), ("Cuộn bằng tay (camera)", "toggleScroll:", "scroll_on"),
-                               ("Búng tay bật mic", "toggleSnap:", "snap_on"), ("Thoát Hand Scroll", "quit:", None)):
+    for title, action, key in (("Open Hand Scroll…", "openWindow:", None), ("Camera gestures", "toggleScroll:", "scroll_on"),
+                               ("Snap fingers for mic", "toggleSnap:", "snap_on"), ("Quit Hand Scroll", "quit:", None)):
         entry = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, "")
         entry.setTarget_(menu_target)
         if key:
@@ -886,9 +967,9 @@ def main():
     item.setMenu_(menu)
     app.setDelegate_(menu_target)
     bar = NSMenu.alloc().init()
-    for name, entries in (("Hand Scroll", (("Mở cửa sổ", "openWindow:", "o", menu_target),
-                                            ("Thoát Hand Scroll", "quit:", "q", menu_target))),
-                          ("Cửa sổ", (("Đóng cửa sổ (app vẫn chạy)", "performClose:", "w", None),))):
+    for name, entries in (("Hand Scroll", (("Open window", "openWindow:", "o", menu_target),
+                                            ("Quit Hand Scroll", "quit:", "q", menu_target))),
+                          ("Window", (("Close window (app keeps running)", "performClose:", "w", None),))):
         sub = NSMenu.alloc().initWithTitle_(name)
         for title, action, key, target in entries:
             entry = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key)
@@ -901,14 +982,14 @@ def main():
 
     if not DRY_RUN and not Quartz.CGPreflightPostEventAccess():
         Quartz.CGRequestPostEventAccess()
-        print("Chưa có quyền Accessibility: bật cho Hand Scroll trong System Settings → Privacy & Security.")
+        print("No Accessibility permission: enable Hand Scroll in System Settings → Privacy & Security.")
 
     camera = menu_target.camera = Camera.alloc().init()
 
     def granted(ok):
         def start():
             if not ok:
-                return print("Chưa có quyền Camera (System Settings → Privacy & Security → Camera).", flush=True)
+                return print("No Camera permission (System Settings → Privacy & Security → Camera).", flush=True)
             camera.open()
             State.last_scroll = time.monotonic()
             camera.setRunning_(SCROLL_ON)
@@ -921,7 +1002,7 @@ def main():
     if SNAP_ON:
         Snap.start()
     menu_target.openWindow_(None)
-    print(f"Hand Scroll đang chạy. Cài đặt + preview: {URL}", flush=True)
+    print(f"Hand Scroll is running. Settings + preview: {URL}", flush=True)
     AppHelper.runEventLoop()
 
 

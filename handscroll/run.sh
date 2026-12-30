@@ -25,8 +25,8 @@ build() {
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
-<key>NSCameraUsageDescription</key><string>Nhận diện bàn tay để cuộn. Hình không rời khỏi máy.</string>
-<key>NSMicrophoneUsageDescription</key><string>Nghe tiếng búng tay để bật/tắt mic. Âm thanh không rời khỏi máy.</string>
+<key>NSCameraUsageDescription</key><string>Hand tracking for scrolling and gestures. Video never leaves your Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>Listens for finger snaps to toggle the mic. Audio never leaves your Mac.</string>
 </dict></plist>
 EOF
     cc -O2 -DDIR="\"$DIR\"" launcher.c -o "$APP/Contents/MacOS/handscroll" || exit 1
@@ -37,15 +37,15 @@ case ${1:-start} in
 start) [ -d "$APP" ] || build
     [ ../snapmic -nt ../snapmic.swift ] || swiftc -O ../snapmic.swift -o ../snapmic || exit 1
     open "$APP" ;;
-build) build && echo "Đã tạo $APP" ;;
-stop) pkill -x snapmic; pkill -f "$DIR/handscroll.py" && echo "Đã tắt Hand Scroll" || echo "Hand Scroll không chạy" ;;
+build) build && echo "Built $APP" ;;
+stop) pkill -x snapmic; pkill -f "$DIR/handscroll.py" && echo "Hand Scroll stopped" || echo "Hand Scroll is not running" ;;
 log) tail -n 20 handscroll.log ;;
 selftest) .venv/bin/python handscroll.py --selftest ;;
-mediapipe) # tuỳ chọn, nặng ~250 MB
+mediapipe) # optional, ~250 MB
     [ -d .venv ] || python3 -m venv .venv || exit 1
     .venv/bin/pip install -q -r requirements-mediapipe.txt && mkdir -p models &&
         curl -fsS -o models/hand_landmarker.task \
             https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task &&
-        echo "Đã cài MediaPipe. Mở lại app rồi chọn trong cài đặt." ;;
-*) echo "Lệnh: start | stop | build | log | selftest | mediapipe"; exit 1 ;;
+        echo "MediaPipe installed. Restart the app, then pick it in the settings." ;;
+*) echo "Commands: start | stop | build | log | selftest | mediapipe"; exit 1 ;;
 esac

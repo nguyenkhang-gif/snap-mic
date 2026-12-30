@@ -1,55 +1,52 @@
 # Snap Mic
 
-> Muốn cuộn và bật mic bằng cử chỉ tay qua camera (kèm giao diện cài đặt): xem [Hand Scroll](handscroll/README.md).
+[Tiếng Việt](README.vi.md)
 
-Điều khiển mic của Claude Desktop (tab Code) bằng tiếng tay. Chỉ chạy trên macOS, xử lý hoàn toàn trên máy.
+> Want hand gestures through the camera too (scrolling, shortcuts, settings UI)? See [Hand Scroll](handscroll/README.md).
 
-| Động tác | Việc xảy ra |
+Control the Claude Desktop (Code tab) microphone with your hands. macOS only, everything runs on your Mac.
+
+| You do | What happens |
 |---|---|
-| Búng 1 cái | Bật / tắt mic (Cmd+D) |
-| Đọc "submit" ở cuối câu (được thêm okay / ok / nha / nhé / đi / ạ), rồi ngừng khoảng 1 giây | Tắt mic nếu đang thu, rồi Enter |
-| Vỗ tay (chưa nhận chắc) | Như trên |
-| Giơ 2 ngón trước camera (app `handscroll/`) | Bật / tắt mic |
+| Snap your fingers once | Toggle mic (Cmd+D) |
+| Say "submit" at the end of a sentence (may be followed by okay / ok), then pause about 1 s | Stops the mic if recording, then presses Enter |
+| Clap (not reliably detected yet) | Same as above |
+| Hand gesture on camera (`handscroll/` app, two fingers by default) | Toggle mic |
 
-## Cài đặt
+## Install
 
-Cần: macOS 14.2 trở lên (mới thử trên macOS 27 máy Apple Silicon), app Claude Desktop, và công cụ dòng lệnh của Apple.
-
-```bash
-xcode-select --install   # bỏ qua nếu đã có Xcode
-```
-
-Tải thư mục này về, rồi trong thư mục đó:
+You need macOS 14.2 or later (tested only on macOS 27, Apple Silicon), the Claude Desktop app and Apple's command line tools.
 
 ```bash
+xcode-select --install   # skip if you already have Xcode
+git clone https://github.com/nguyenkhang-gif/snap-mic.git
+cd snap-mic
 sh snapmic.sh start
 ```
 
-Lần đầu macOS hỏi quyền **Microphone** và **Accessibility** cho app terminal bạn đang dùng. Bật cả hai trong
-System Settings → Privacy & Security, rồi chạy lại lệnh trên. Phím đọc chính tả của Claude phải để mặc định (Cmd+D).
+The first time, macOS asks for **Microphone** and **Accessibility** access for your terminal app. Enable both in
+System Settings → Privacy & Security, then run the command again. Claude's dictation shortcut must be the default (Cmd+D).
 
-Tool này tự bấm phím vào app Claude, nên hãy đọc qua `snapmic.swift` trước khi chạy.
+This tool presses keys in the Claude app, so read `snapmic.swift` before running it.
 
-## Lệnh
+## Commands
 
 ```bash
-./snapmic.sh start     # biên dịch nếu cần, rồi chạy ngầm (không icon Dock)
+./snapmic.sh start     # compile if needed, then run in the background (no Dock icon)
 ./snapmic.sh stop
-./snapmic.sh dry-run   # chỉ in ra những gì nghe được
-./snapmic.sh status    # quyền, trạng thái mic của Claude, con trỏ
+./snapmic.sh dry-run   # only print what it hears
+./snapmic.sh status    # permissions, Claude's mic state, cursor
 ```
 
-Log chạy ngầm: `snapmic.log` (không chứa nội dung ô nhập). Chấm cam báo mic trên menu bar là của macOS, không tắt được.
+Background log: `snapmic.log` (never contains what is in the input box). The orange mic dot in the menu bar comes from macOS.
 
-Cần cấp cho app terminal: quyền **Microphone** và **Accessibility** (System Settings → Privacy & Security).
+Snapping while another app is in front brings Claude forward and starts the mic (change the target with `focusBundle`).
 
-Búng 1 cái khi đang ở app khác: đưa Claude lên trước rồi bật mic (đổi app đích ở `focusBundle`).
+The mic stays open while you have used the keyboard or mouse in the last 3 minutes. After being away,
+touch the mouse before snapping.
 
-Mic mở khi bạn có đụng phím/chuột trong 3 phút gần đây, kể cả lúc Claude khuất. Sau khi rời máy,
-chạm chuột trước rồi mới búng.
+Safety: keys are pressed only while Claude is in front; Enter is pressed only if Claude recorded in the last 30 s
+and the cursor is in the input box.
 
-Chốt an toàn: chỉ bấm phím khi Claude ở trên cùng (từ app khác thì chỉ gọi Claude lên); Enter chỉ được bấm nếu Claude vừa ghi âm trong 30 giây
-và con trỏ đang ở ô nhập.
-
-Không nhạy hoặc nhạy quá: chỉnh `minPeak`, `minConfidence`, `cooldown`, `submitPause` ở đầu `snapmic.swift`.
-Đổi mic (AirPods…) thì tool tự khởi động lại.
+Too sensitive or not enough: tune `minPeak`, `minConfidence`, `cooldown`, `submitPause` at the top of `snapmic.swift`.
+The tool restarts itself when you change microphones.

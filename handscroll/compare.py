@@ -1,9 +1,9 @@
-"""So Vision (2D) với MediaPipe (3D) trên cùng khung hình lấy từ Hand Scroll đang chạy.
+"""Compare Vision (2D) and MediaPipe (3D) on the same frames, taken from a running Hand Scroll.
 
-Kết quả 30/12/2026: Vision tách kẹp/che 68%, MediaPipe 62% và tốn CPU gấp ~4,6 lần → giữ Vision.
-Muốn chạy lại: tạo .venv-mp với mediapipe, pyobjc-framework-Vision, -Quartz và tải hand_landmarker.task vào đó.
+Result (2026-12-30): pinch vs overlap separation was 68% for Vision and 62% for MediaPipe, which used ~4.6x the CPU.
+To rerun: create .venv-mp with mediapipe, pyobjc-framework-Vision and -Quartz, and put hand_landmarker.task in it.
 
-    .venv-mp/bin/python compare.py record DIR   # giọng đọc nhắc 3 tư thế, lưu khung hình vào DIR
+    .venv-mp/bin/python compare.py record DIR   # spoken prompts for 3 poses, saves frames to DIR
     .venv-mp/bin/python compare.py analyze DIR
 """
 import math
@@ -14,16 +14,16 @@ import time
 import urllib.request
 
 PHASES = {
-    "kep": "Kẹp thật, hai đầu ngón chạm nhau, kéo lên xuống",
-    "che": "Để hai ngón che nhau nhìn từ camera, nhưng không chạm",
-    "mo": "Mở hai ngón ra",
+    "kep": "Real pinch: fingertips touching, drag up and down",
+    "che": "Overlap the two fingers as seen by the camera, without touching",
+    "mo": "Open your fingers",
 }
 SECONDS, PREP = 8, 4
 
 
 def say(text):
     print(text, flush=True)
-    subprocess.run(["say", "-v", "Linh", text])
+    subprocess.run(["say", text])
 
 
 def record(folder):
@@ -31,7 +31,7 @@ def record(folder):
     for name, prompt in PHASES.items():
         say(prompt)
         time.sleep(PREP)
-        say("bắt đầu")
+        say("start")
         stream = urllib.request.urlopen("http://127.0.0.1:8801/stream", timeout=10)
         start, last, count = time.time(), 0, 0
         while time.time() - start < SECONDS:
@@ -44,8 +44,8 @@ def record(folder):
                         f.write(data)
                     last, count = time.time(), count + 1
         stream.close()
-        print(name, count, "khung")
-    say("xong rồi")
+        print(name, count, "frames")
+    say("done")
 
 
 def ratio(thumb, index, wrist, knuckle):
@@ -99,21 +99,21 @@ def analyze(folder):
                 t = time.process_time()
                 values[name].append(run(os.path.join(folder, file)))
                 spent, total = spent + time.process_time() - t, total + 1
-        print(f"\n{label}: CPU {1000 * spent / total:.1f} ms/khung")
+        print(f"\n{label}: CPU {1000 * spent / total:.1f} ms/frame")
         for name, v in values.items():
             got = sorted(x for x in v if x is not None)
             if got:
                 q = lambda f: got[int(f * (len(got) - 1))]
-                print(f"  {name:4} thấy {len(got)}/{len(v)}  độ chụm p10={q(.1):.2f} giữa={q(.5):.2f} p90={q(.9):.2f}")
+                print(f"  {name:4} seen {len(got)}/{len(v)}  pinch ratio p10={q(.1):.2f} median={q(.5):.2f} p90={q(.9):.2f}")
             else:
-                print(f"  {name:4} không thấy tay ({len(v)} khung)")
+                print(f"  {name:4} no hand ({len(v)} frames)")
         # ngưỡng tốt nhất để tách "kẹp thật" khỏi "che nhau": 50% = đoán mò, 100% = tách hoàn toàn
         real = [x for x in values["kep"] if x is not None]
         fake = [x for x in values["che"] if x is not None]
         if real and fake:
             score, cut = max(((sum(x < c for x in real) / len(real) + sum(x >= c for x in fake) / len(fake)) / 2, c)
                              for c in real + fake)
-            print(f"  tách kẹp/che: {score:.0%} tại ngưỡng {cut:.2f}")
+            print(f"  pinch vs overlap separation: {score:.0%} at threshold {cut:.2f}")
 
 
 if __name__ == "__main__":

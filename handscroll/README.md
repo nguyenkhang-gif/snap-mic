@@ -1,18 +1,34 @@
 # Hand Scroll
 
-App macOS: cuộn trang và bật/tắt mic Claude Desktop bằng tay. Xử lý hoàn toàn trên máy, hình camera không rời khỏi máy.
+[Tiếng Việt](README.vi.md)
 
-| Cử chỉ | Việc xảy ra |
+A macOS app that lets you scroll, send shortcuts and toggle the Claude Desktop mic with hand gestures.
+Everything runs on your Mac; the camera feed never leaves it.
+
+## Gestures
+
+| Gesture | What happens |
 |---|---|
-| Chữ L: ngón cái đưa ngang, trỏ chỉ lên / xuống, 3 ngón còn lại gập | Cuộn chỗ con trỏ đang đứng |
-| Giơ 2 ngón (số 2) | Bật / tắt mic |
-| Búng tay | Bật / tắt mic (xem [Snap Mic](../README.md)) |
-| Nói "submit" ở cuối câu | Gửi |
+| **L shape**: thumb sideways, index pointing up / down, other three folded | Scrolls under the mouse pointer (scrolling hand) |
+| ✌️ Two fingers | Your mapped action (default, right hand: toggle mic) |
+| Three fingers (index, middle, ring) | Your mapped action |
+| 🖐 Open palm, thumb out | Your mapped action |
+| 🤘 Index + little finger | Your mapped action |
+| 👍 Thumbs up | Your mapped action |
+| Finger snap | Toggle mic (see [Snap Mic](../README.md)) |
+| Say "submit" at the end of a sentence | Send |
 
-## Cài đặt
+Each hand has its own mapping, so there are 10 slots. Hold a gesture for 0.3 s to run it once;
+lower it for 0.5 s before it can run again.
 
-Cần: macOS, app Claude Desktop, Command Line Tools (`xcode-select --install`) và Python 3.
-Mới thử trên MacBook M2, macOS 27, Python 3.13.
+**Actions:** toggle mic, Enter, Escape, Space, Copy, Paste, Undo, Mission Control, desktop left / right.
+Except "toggle mic", they are sent to whichever app is in front, so map Enter with care.
+
+## Install
+
+You need macOS, Apple's Command Line Tools (`xcode-select --install`) and Python 3.
+The mic features also need the Claude Desktop app.
+Tested only on a MacBook M2 with macOS 27 and Python 3.13.
 
 ```bash
 git clone https://github.com/nguyenkhang-gif/snap-mic.git
@@ -20,23 +36,23 @@ cd snap-mic/handscroll
 ./run.sh start
 ```
 
-Lần đầu script tạo `.venv`, cài thư viện và build `Hand Scroll.app`. Sau đó cấp quyền cho **Hand Scroll**:
+The first run creates `.venv`, installs the libraries and builds `Hand Scroll.app`. Then give **Hand Scroll** permission:
 
-1. **Camera** và **Microphone**: bấm Allow khi macOS hỏi.
-2. **Accessibility**: System Settings → Privacy & Security → Accessibility, bật Hand Scroll.
+1. **Camera** and **Microphone**: click Allow when macOS asks.
+2. **Accessibility**: System Settings → Privacy & Security → Accessibility, enable Hand Scroll.
 3. `./run.sh stop && ./run.sh start`
 
-App được ký tạm (ad-hoc), nên **build lại** hoặc chuyển thư mục thì phải cấp lại quyền:
-`tccutil reset Accessibility local.khang.handscroll` rồi bật lại.
+The app is ad-hoc signed, so after **rebuilding** or moving the folder you have to grant access again:
+`tccutil reset Accessibility local.khang.handscroll`, then enable it again.
 
-## Dùng
+## Use
 
-- Cửa sổ cài đặt + preview: menu bar hoặc Dock (cũng mở được ở http://127.0.0.1:8801). Lưu ở `config.json`.
-- Thoát app (⌘Q) là tắt cả camera lẫn búng tay. Đóng cửa sổ thì app vẫn chạy.
-- Lệnh: `./run.sh start | stop | build | log | selftest | mediapipe`
+- Settings and preview: menu bar or Dock icon (also at http://127.0.0.1:8801). Saved in `config.json`.
+- Quitting (⌘Q) stops the camera and snap detection. Closing the window keeps the app running.
+- Commands: `./run.sh start | stop | build | log | selftest | mediapipe`
 
-## Bộ nhận diện
+## Detection engine
 
-Mặc định là Vision của macOS. MediaPipe là tuỳ chọn (`./run.sh mediapipe`).
-Thử ngày 30/12/2026: phân biệt "kẹp thật" với "hai ngón che nhau" được 68% (Vision) và 62% (MediaPipe),
-MediaPipe tốn CPU gấp khoảng 4,6 lần. Script đo: `compare.py`.
+The default is Apple's Vision framework. MediaPipe is optional (`./run.sh mediapipe`).
+In a test on 2026-12-30, telling a real pinch from two overlapping fingers scored 68% with Vision and 62% with MediaPipe,
+and MediaPipe used about 4.6x the CPU. See `compare.py`.

@@ -183,27 +183,27 @@ func focusTarget() {
 }
 
 func act(_ gesture: Gesture) {
-    guard !sending else { return print("  bỏ qua: đang gửi") }
+    guard !sending else { return print("  skipped: already sending") }
     switch gesture {
     case .toggle:
         if claudeFrontmost() != nil {
-            print("  → Cmd+D (bật/tắt mic)")
+            print("  → Cmd+D (toggle mic)")
             return press(keyD, .maskCommand)
         }
-        print("  → đưa \(focusBundle) lên trước")
+        print("  → bringing \(focusBundle) to the front")
         focusTarget()
         // gọi Claude lên thì bật mic luôn, trừ khi nó đang thu sẵn
         guard focusBundle == claudeBundle, !claudeIsRecording() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            guard claudeFrontmost() != nil else { return print("  không bật mic: Claude chưa lên trước") }
-            print("  → Cmd+D (bật mic)")
+            guard claudeFrontmost() != nil else { return print("  mic not started: Claude is not in front yet") }
+            print("  → Cmd+D (start mic)")
             press(keyD, .maskCommand)
         }
     case .send:
-        guard claudeFrontmost() != nil else { return print("  bỏ qua gửi: Claude không ở trên cùng") }
+        guard claudeFrontmost() != nil else { return print("  not sending: Claude is not in front") }
         let recording = claudeIsRecording()
         guard recording || (lastRecording.map { -$0.timeIntervalSinceNow < sendWindow } ?? false) else {
-            return print("  bỏ qua gửi: gần đây không ghi âm")
+            return print("  not sending: no recent recording")
         }
         if recording { press(keyD, .maskCommand) }
         lastRecording = nil // mỗi lần ghi âm chỉ gửi 1 lần
@@ -213,9 +213,9 @@ func act(_ gesture: Gesture) {
             sending = false
             // Enter chỉ khi con trỏ ở ô nhập, để không bấm nhầm nút Allow của hộp xin quyền.
             guard let app = claudeFrontmost(), composerText(of: app.processIdentifier) != nil else {
-                return print("  không gửi: con trỏ không nằm trong ô nhập của Claude")
+                return print("  not sending: cursor is not in Claude's input box")
             }
-            print("  → Enter (gửi)")
+            print("  → Enter (send)")
             press(keyReturn)
         }
     }
@@ -247,9 +247,9 @@ func watchSubmit(dryRun: Bool) {
         let state: String
         if let app = claudeFrontmost() {
             let text = composerText(of: app.processIdentifier)
-            state = "mic \(claudeIsRecording() ? "ĐANG thu" : "tắt") | " + (text.map { "ô nhập: «\($0.suffix(50))»" } ?? "con trỏ không ở ô nhập")
+            state = "mic \(claudeIsRecording() ? "recording" : "off") | " + (text.map { "input: «\($0.suffix(50))»" } ?? "cursor not in the input box")
         } else {
-            state = "Claude không ở trên cùng"
+            state = "Claude is not in front"
         }
         if state != lastSeenState { print("[\(state)]"); lastSeenState = state }
     }
@@ -261,17 +261,17 @@ func watchSubmit(dryRun: Bool) {
     if text != submitText {
         submitText = text
         submitSince = Date()
-        print("  thấy \"submit\", chờ \(submitPause)s không đổi rồi gửi…")
+        print("  saw \"submit\", sending after \(submitPause)s without changes…")
     }
     guard !submitted, recent, -submitSince.timeIntervalSinceNow >= submitPause else { return }
     submitted = true
-    print("GỬI (nghe chữ \"submit\")")
+    print("SEND (heard \"submit\")")
     if !dryRun { act(.send) }
 }
 
 // Khởi động lại chính nó (chạy ngầm nên không ai thấy để bật lại).
 func restartSelf() -> Never {
-    print("Mic đã đổi, khởi động lại…")
+    print("Microphone changed, restarting…")
     sleep(1)
     execv(CommandLine.arguments[0], CommandLine.unsafeArgv)
     exit(1) // chỉ tới đây khi chạy bằng `swift snapmic.swift`
@@ -304,12 +304,12 @@ final class Listener: NSObject, SNResultsObserving {
         guard let format, on != engine.isRunning else { return }
         if on {
             guard engine.inputNode.outputFormat(forBus: 0) == format else { restartSelf() } // đổi mic lúc đang nghỉ
-            do { try engine.start() } catch { return print("Không mở lại được mic:", error) }
+            do { try engine.start() } catch { return print("Could not reopen the mic:", error) }
         } else {
             engine.stop()
             queue.async { self.preroll = []; self.detector.onsets = []; self.feedUntil = 0 }
         }
-        print(on ? "[nghe]" : "[máy rảnh: nhả mic]")
+        print(on ? "[listening]" : "[idle: mic released]")
     }
 
     func start() throws {
@@ -340,7 +340,7 @@ final class Listener: NSObject, SNResultsObserving {
                 let ignored = t < detector.mutedUntil
                 detector.hit(t, peak)
                 feedUntil = t + window + 0.2
-                if dryRun { print(String(format: "tiếng động t=%.2f peak=%.2f%@", t, peak, ignored ? " (lờ)" : "")) }
+                if dryRun { print(String(format: "sound t=%.2f peak=%.2f%@", t, peak, ignored ? " (ignored)" : "")) }
             }
             noise = noise * 0.98 + min(peak, minPeak) * 0.02
         }
@@ -354,7 +354,7 @@ final class Listener: NSObject, SNResultsObserving {
         }
         frames += AVAudioFramePosition(count)
         if let gesture = detector.decide(now: Double(frames) / rate) {
-            print(gesture == .toggle ? "BÚNG 1 cái" : "GỬI (vỗ tay)")
+            print(gesture == .toggle ? "SNAP" : "SEND (clap)")
             if !dryRun { DispatchQueue.main.async { act(gesture) } }
         }
     }
@@ -384,11 +384,11 @@ final class Listener: NSObject, SNResultsObserving {
                 // Chạy thử: tiếng to mà không nhận ra thì in 3 phỏng đoán đầu (để chỉnh tiếng vỗ tay).
                 if self.dryRun, self.detector.onsets.contains(where: { $0.label == nil && $0.t >= from && $0.t < to }) {
                     let guesses = result.classifications.prefix(3).map { String(format: "%@ %.2f", $0.identifier, $0.confidence) }
-                    print("    đoán:", guesses.joined(separator: ", "))
+                    print("    guesses:", guesses.joined(separator: ", "))
                 }
                 return
             }
-            if self.dryRun { print(String(format: "  nhận là %@ %.2f", best.identifier, best.confidence)) }
+            if self.dryRun { print(String(format: "  heard %@ %.2f", best.identifier, best.confidence)) }
             self.detector.classify(from: from, to: to, label: best.identifier)
         }
     }
@@ -405,14 +405,14 @@ if args.contains("--selftest") {
 }
 
 if args.contains("--status") {
-    print("Quyền Accessibility:", AXIsProcessTrusted())
-    print(String(format: "Không đụng phím/chuột: %.1fs (nhả mic sau %.0fs)", idleSeconds(), idleLimit))
-    print("Tiến trình âm thanh của Claude:", claudeAudioProcesses())
+    print("Accessibility permission:", AXIsProcessTrusted())
+    print(String(format: "No keyboard/mouse input: %.1fs (mic released after %.0fs)", idleSeconds(), idleLimit))
+    print("Claude audio processes:", claudeAudioProcesses())
     if let app = NSRunningApplication.runningApplications(withBundleIdentifier: claudeBundle).first {
         enableAX(app.processIdentifier)
         Thread.sleep(forTimeInterval: 2) // lần đầu Electron cần ~2s để dựng cây AX
-        print("Ô nhập Claude:", composerText(of: app.processIdentifier).map { "«\($0.suffix(50))»" }
-              ?? "không đọc được (Claude phải ở trên màn hình, con trỏ trong ô nhập)")
+        print("Claude input box:", composerText(of: app.processIdentifier).map { "«\($0.suffix(50))»" }
+              ?? "unreadable (Claude must be on screen with the cursor in the input box)")
     }
     exit(0)
 }
@@ -422,31 +422,31 @@ let dryRun = args.contains("--dry-run")
 signal(SIGUSR1, SIG_IGN)
 let micSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
 micSignal.setEventHandler {
-    print("2 NGÓN: bật/tắt mic")
+    print("GESTURE: toggle mic")
     if !dryRun { setMic(!claudeIsRecording()) }
 }
 micSignal.resume()
 if !dryRun, !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
-    print("Cần bật Accessibility cho Terminal (System Settings → Privacy & Security → Accessibility) rồi chạy lại.")
+    print("Enable Accessibility for your terminal (System Settings → Privacy & Security → Accessibility), then run again.")
     exit(1)
 }
 let listener = Listener(dryRun: dryRun)
 AVCaptureDevice.requestAccess(for: .audio) { granted in
     DispatchQueue.main.async {
-        guard granted else { print("Chưa có quyền Microphone."); exit(1) }
-        do { try listener.start() } catch { print("Không mở được mic:", error); exit(1) }
-        print(dryRun ? "Đang nghe (chạy thử, không bấm phím). Ctrl+C để dừng." : "Đang nghe. Ctrl+C để dừng.")
+        guard granted else { print("No Microphone permission."); exit(1) }
+        do { try listener.start() } catch { print("Could not open the mic:", error); exit(1) }
+        print(dryRun ? "Listening (dry run, no keys pressed). Ctrl+C to stop." : "Listening. Ctrl+C to stop.")
     }
 }
 // Đổi mic (cắm tai nghe, AirPods) làm engine dừng.
 NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: listener.engine, queue: .main) { _ in
     restartSelf()
 }
-if dryRun { print("Chạy thử KHÔNG bấm phím: hãy tự bật mic (Cmd+D) rồi nói câu có chữ submit ở cuối.") }
-if dryRun, !AXIsProcessTrusted() { print("Chưa có quyền Accessibility nên chưa đọc được chữ \"submit\".") }
+if dryRun { print("Dry run, NO keys pressed: start the mic yourself (Cmd+D), then say a sentence ending in submit.") }
+if dryRun, !AXIsProcessTrusted() { print("No Accessibility permission, so \"submit\" cannot be read.") }
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
     // chạy trong app Hand Scroll: app bị buộc thoát thì không được ở lại nghe mic một mình
-    if args.contains("--exit-with-parent"), getppid() == 1 { print("Hand Scroll đã thoát, tắt theo."); exit(0) }
+    if args.contains("--exit-with-parent"), getppid() == 1 { print("Hand Scroll quit, exiting too."); exit(0) }
     let recording = claudeIsRecording()
     if recording { lastRecording = Date() }
     if !dryRun { listener.setListening(shouldListen(idle: idleSeconds(), recording: recording)) } // chạy thử thì nghe luôn, để chỉnh ngưỡng
