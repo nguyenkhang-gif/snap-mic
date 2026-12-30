@@ -1,2 +1,7 @@
 snapmic
 snapmic.log
+.DS_Store
+.swiftpm/
+SnapMic.app/
+snapmic.new
+icons/sheet.*

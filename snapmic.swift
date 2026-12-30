@@ -221,6 +221,16 @@ func act(_ gesture: Gesture) {
     }
 }
 
+func setMic(_ on: Bool) {
+    guard claudeIsRecording() != on else { return }
+    if on || claudeFrontmost() != nil { return act(.toggle) }
+    // tắt khi Claude đang khuất: đưa lên rồi mới bấm
+    focusTarget()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+        if claudeFrontmost() != nil, claudeIsRecording() { press(keyD, .maskCommand) }
+    }
+}
+
 // MARK: - Chữ "submit"
 
 var submitText: String?          // nội dung đang kết thúc bằng "submit"
@@ -408,6 +418,14 @@ if args.contains("--status") {
 }
 
 let dryRun = args.contains("--dry-run")
+// Hand Scroll gửi SIGUSR1 mỗi lần thấy giơ 2 ngón: đổi trạng thái mic.
+signal(SIGUSR1, SIG_IGN)
+let micSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+micSignal.setEventHandler {
+    print("2 NGÓN: bật/tắt mic")
+    if !dryRun { setMic(!claudeIsRecording()) }
+}
+micSignal.resume()
 if !dryRun, !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
     print("Cần bật Accessibility cho Terminal (System Settings → Privacy & Security → Accessibility) rồi chạy lại.")
     exit(1)
@@ -427,6 +445,8 @@ NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChang
 if dryRun { print("Chạy thử KHÔNG bấm phím: hãy tự bật mic (Cmd+D) rồi nói câu có chữ submit ở cuối.") }
 if dryRun, !AXIsProcessTrusted() { print("Chưa có quyền Accessibility nên chưa đọc được chữ \"submit\".") }
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+    // chạy trong app Hand Scroll: app bị buộc thoát thì không được ở lại nghe mic một mình
+    if args.contains("--exit-with-parent"), getppid() == 1 { print("Hand Scroll đã thoát, tắt theo."); exit(0) }
     let recording = claudeIsRecording()
     if recording { lastRecording = Date() }
     if !dryRun { listener.setListening(shouldListen(idle: idleSeconds(), recording: recording)) } // chạy thử thì nghe luôn, để chỉnh ngưỡng

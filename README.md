@@ -1,5 +1,7 @@
 # Snap Mic
 
+> Muốn cuộn và bật mic bằng cử chỉ tay qua camera (kèm giao diện cài đặt): xem [Hand Scroll](handscroll/README.md).
+
 Điều khiển mic của Claude Desktop (tab Code) bằng tiếng tay. Chỉ chạy trên macOS, xử lý hoàn toàn trên máy.
 
 | Động tác | Việc xảy ra |
@@ -7,6 +9,7 @@
 | Búng 1 cái | Bật / tắt mic (Cmd+D) |
 | Đọc "submit" ở cuối câu (được thêm okay / ok / nha / nhé / đi / ạ), rồi ngừng khoảng 1 giây | Tắt mic nếu đang thu, rồi Enter |
 | Vỗ tay (chưa nhận chắc) | Như trên |
+| Giơ 2 ngón trước camera (app `handscroll/`) | Bật / tắt mic |
 
 ## Cài đặt
 

@@ -1,0 +1,8 @@
+.venv/
+*.log
+*.app/
+icon.png
+models/
+config.json
+*.jpg
+rows.json
